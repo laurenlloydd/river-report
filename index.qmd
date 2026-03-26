@@ -1,0 +1,7 @@
+---
+title: "River Gauge Report"
+---
+
+This site monitors stream gauge levels and rainfall using data from the USGS Water Services API and the Open-Meteo weather API, with AI-generated interpretation via Google Gemini.
+
+[View the latest report →](report.qmd)

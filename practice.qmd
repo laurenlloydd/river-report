@@ -1,0 +1,599 @@
+---
+title: "Practice: APIs and Deployment"
+date: "March 19, 2026"
+format:
+  html:
+    toc: true
+    embed-resources: true
+---
+
+# Overview
+
+You will build a report that answers: **"Is the river rising, and is it because of rain?"**
+
+You will pull rainfall data and stream gauge data from two different APIs, combine them, add an AI interpretation, and deploy the result to a live website.
+
+# Setup
+
+## Download and open the starter project
+
+Download `river-report.zip` from Canvas and unzip it. This is a clean starting point with no `.git/` folder.
+
+Open in RStudio: **File → Open Project** (or **File → New Project → Existing Directory**).
+
+## Install packages
+
+```{r}
+#| eval: false
+install.packages(c("httr2", "jsonlite", "dotenv", "purrr"))
+```
+
+What these do:
+
+- `httr2` — makes API calls from R (the main new tool today)
+- `jsonlite` — reads JSON data
+- `dotenv` — loads API keys from a file
+- `purrr` — turns lists into data frames (you may already have this via tidyverse)
+
+---
+
+# Checkpoint 1: The Weather API (guided)
+
+We will walk through this one together. The goal is to learn the full pattern for calling an API from R.
+
+## Step 1: Read the docs
+
+Before writing any code, go to the Open-Meteo documentation:
+
+[open-meteo.com/en/docs](https://open-meteo.com/en/docs)
+
+Look for these four things:
+
+1. **Base URL** — what address do you send requests to?
+2. **Parameters** — what can you ask for? (look for latitude, longitude, daily variables)
+3. **Response format** — what does the data look like when it comes back?
+4. **Authentication** — do you need an API key?
+
+Take a minute to explore the page. Use the interactive form to build a sample request and see what the URL looks like.
+
+**What you should find:**
+
+- Base URL: `https://api.open-meteo.com/v1/forecast`
+- Location: `latitude` and `longitude`
+- Daily rainfall: the parameter is called `precipitation_sum` under "Daily Weather Variables"
+- Time range: `past_days` controls how far back to go
+- Authentication: none — this API is completely public
+
+## The httr2 pattern
+
+Every API call in R uses the same three functions from the `httr2` package:
+
+```{r}
+#| eval: false
+library(httr2)
+library(tidyverse)
+
+resp <- request("https://api.open-meteo.com/v1/forecast") |>
+  req_url_query(
+    latitude = 36.07, 
+    longitude = -78.91, 
+    daily = "precipitation_sum",
+    timezone = "America/New_York", 
+    past_days = 14, forecast_days = 0
+  ) |>
+  req_perform()
+```
+
+- `request()` — the base URL you found in the docs
+- `req_url_query()` — the parameters you found in the docs
+- `req_perform()` — sends the request and stores the response in `resp`
+
+## Parsing JSON into a data frame
+
+The response comes back as JSON. To turn it into something you can work with:
+
+```{r}
+#| eval: false
+# Parse JSON, flattening lists into vectors
+weather <- resp |> resp_body_json(simplifyVector = TRUE)
+
+# The data you want is usually nested inside the result.
+# Explore with names() to find it:
+names(weather)
+names(weather$daily)
+
+precip <- weather$daily |>
+  as_tibble() |>
+  rename(date = time, precip_mm = precipitation_sum) |>
+  mutate(date = as.Date(date))
+
+view(precip)
+```
+
+Once you find the data, use tidyverse tools to make it a tibble:
+
+```{r}
+#| eval: false
+my_data <- weather$daily |>
+  as_tibble() |>
+  rename(new_name = old_name) |>
+  mutate(date = as.Date(date_column))
+```
+
+## Your turn
+
+Open `R/01-weather.R` in the starter project. Using what you just learned:
+
+1. **Fill in the API call** — use `request()`, `req_url_query()`, and `req_perform()` with the base URL and parameters you found in the docs. Durham, NC is latitude 36.07, longitude -78.91. Get 14 days of daily precipitation.
+2. **Parse the response** — use `resp_body_json(simplifyVector = TRUE)`, then explore with `names()` to find where the precipitation data lives.
+3. **Make it a tibble and save** — use `as_tibble()`, `rename()`, `mutate()`, and `write_csv()` to save to `data/clean/precip.csv`.
+4. **Plot it** — use `ggplot()` with `geom_col()` to see the rainfall pattern.
+
+The stub file has comments showing where each step goes. Look back at the pattern above if you get stuck.
+
+We will review the answer together after the timer at https://tinyurl.com/funtimesapi.
+
+---
+
+# Checkpoint 2: The Stream Gauge API (on your own)
+
+Now you will do the same thing with a second API — but this time, *you* read the docs and figure out the parameters.
+
+## Step 1: Read the docs
+
+Go to the USGS Water Services documentation:
+
+[waterservices.usgs.gov](https://waterservices.usgs.gov)
+
+Click on **"Instantaneous Values Web Service"** (or find the "REST Web Services" section). You are looking for:
+
+1. **Base URL** — what address do you send requests to?
+2. **Parameters** — how do you specify which station, what measurement, and what time period?
+3. **Response format** — what format options are available?
+4. **Authentication** — do you need a key?
+
+**Hints if you get stuck:**
+
+- The base URL for instantaneous values is `https://waterservices.usgs.gov/nwis/iv/`
+- The Eno River near Durham has site code `02085070`
+- Gauge height (water level in feet) is parameter code `00065`
+- `period=P14D` means "past 14 days"
+- Set `format=json` to get JSON back
+
+## Using AI to help you understand an API
+
+If you find the documentation confusing, this is a great use case for an AI assistant. Try a prompt like:
+
+> *"I'm looking at the USGS Water Services API at waterservices.usgs.gov. I want to get the past 14 days of gauge height data for site 02085070 in JSON format. Can you help me understand what parameters I need and what the response will look like?"*
+
+Or even more specific:
+
+> *"Here is the API documentation page: https://waterservices.usgs.gov/nwis/iv/. I want to call this API from R using the httr2 package. Help me build the request() call with the right parameters. Help me craft a look up table to map various rivers to the site codes so that users can select them."*
+
+AI tools are good at translating API documentation into working code. The key is to be specific about what you want and to verify the output by actually running it.
+
+## Step 2: Build the API call
+
+Create `R/02-gauge.R` and write the `httr2` call yourself. Use the same pattern from Checkpoint 1:
+
+```{r}
+#| eval: false
+library(httr2)
+
+resp <- request("THE BASE URL") |>
+  req_url_query(
+    # YOUR PARAMETERS HERE
+  ) |>
+  req_perform()
+
+# Save the raw response
+writeLines(resp_body_string(resp), "data/raw/gauge.json")
+cat("Fetched gauge data\n")
+```
+
+Fill in the URL and parameters based on what you learned from the docs.
+
+Run it and check that `data/raw/gauge.json` exists.
+
+## **STOP HERE** — before you parse, let's look at the JSON together
+
+Open `data/raw/gauge.json` in RStudio (click on it in the Files pane). Or run:
+
+```{r}
+#| eval: false
+raw <- jsonlite::fromJSON("data/raw/gauge.json", simplifyVector = FALSE)
+names(raw)
+names(raw$value)
+length(raw$value$timeSeries)
+```
+
+## The nesting problem
+
+Open-Meteo's JSON was flat:
+
+```{r}
+#| eval: false
+weather$daily$time               # dates — a simple list
+weather$daily$precipitation_sum   # values — a simple list
+```
+
+The USGS JSON is a *tree*. The gauge readings are buried several levels deep:
+
+```{r}
+#| eval: false
+# Navigate the tree step by step:
+raw$value                                          # the main data object
+raw$value$timeSeries                               # list of stations
+raw$value$timeSeries[[1]]                          # first (only) station
+raw$value$timeSeries[[1]]$sourceInfo$siteName       # the station name
+raw$value$timeSeries[[1]]$values[[1]]$value         # the actual readings!
+```
+
+Try each line in the console. At each step, you are going one level deeper into the tree.
+
+The readings at the bottom are a *list of lists*. Each item looks like:
+
+```{r}
+#| eval: false
+raw$value$timeSeries[[1]]$values[[1]]$value[[1]]
+# $dateTime
+# [1] "2026-03-10T00:00:00.000-04:00"
+# $value
+# [1] "2.49"
+```
+
+You have hundreds of these. You need to turn them into a data frame with one row per reading.
+
+## `purrr::map_df()` — the tool for this job
+
+`map_df()` takes a list of items and applies a function to each one, collecting the results into a data frame:
+
+```{r}
+#| eval: false
+library(purrr)
+library(dplyr)
+library(lubridate)
+library(readr)
+
+ts <- raw$value$timeSeries[[1]]
+
+readings <- map_df(ts$values[[1]]$value, ~tibble(
+  datetime = .x$dateTime,
+  gauge_ft = as.numeric(.x$value)
+))
+```
+
+This says: "for each item in the list, make a one-row tibble with `datetime` and `gauge_ft`, then stack them all into one data frame."
+
+## Step 3: Clean and save
+
+Add this to `R/02-gauge.R` (after the API call):
+
+```{r}
+#| eval: false
+library(jsonlite)
+library(purrr)
+library(dplyr)
+library(lubridate)
+library(readr)
+
+raw <- fromJSON("data/raw/gauge.json", simplifyVector = FALSE)
+ts <- raw$value$timeSeries[[1]]
+
+# Extract site metadata (we need lat/lon later)
+site_name <- ts$sourceInfo$siteName
+site_lat  <- ts$sourceInfo$geoLocation$geogLocation$latitude
+site_lon  <- ts$sourceInfo$geoLocation$geogLocation$longitude
+
+cat("Station:", site_name, "\n")
+
+# Parse readings
+readings <- map_df(ts$values[[1]]$value, ~tibble(
+  datetime = .x$dateTime,
+  gauge_ft = as.numeric(.x$value)
+)) |>
+  mutate(
+    datetime = ymd_hms(datetime),
+    date = as_date(datetime)
+  ) |>
+  filter(gauge_ft > 0)  # remove error codes
+
+# Daily summary
+daily_gauge <- readings |>
+  group_by(date) |>
+  summarize(
+    gauge_min  = min(gauge_ft),
+    gauge_max  = max(gauge_ft),
+    gauge_mean = mean(gauge_ft),
+    .groups = "drop"
+  )
+
+write_csv(daily_gauge, "data/clean/daily_gauge.csv")
+
+cat("Saved", nrow(daily_gauge), "days of gauge data\n")
+```
+
+## Step 4: Join and plot
+
+Now combine the two datasets. Create `R/03-join.R`:
+
+```{r}
+#| eval: false
+# R/03-join.R — Join gauge data with precipitation data
+
+library(dplyr)
+library(readr)
+
+precip <- read_csv("data/clean/precip.csv", show_col_types = FALSE)
+gauge  <- read_csv("data/clean/daily_gauge.csv", show_col_types = FALSE)
+
+combined <- gauge |>
+  left_join(precip, by = "date")
+
+write_csv(combined, "data/clean/combined.csv")
+
+cat("Joined gauge + precipitation:", nrow(combined), "days\n")
+```
+
+Run it: `source("R/03-join.R")`. Then make the dual-axis plot:
+
+```{r}
+#| eval: false
+library(ggplot2)
+
+ggplot(combined, aes(x = date)) +
+  geom_col(aes(y = precip_mm * 0.5), fill = "#1f9ac9", alpha = 0.5) +
+  geom_line(aes(y = gauge_mean), color = "#2c3e50", linewidth = 1.2) +
+  geom_point(aes(y = gauge_mean), color = "#2c3e50", size = 2) +
+  scale_y_continuous(
+    name = "Gauge Height (ft)",
+    sec.axis = sec_axis(~./0.5, name = "Precipitation (mm)")
+  ) +
+  labs(title = "Eno River: Gauge Height vs Precipitation") +
+  theme_minimal()
+```
+
+The blue bars are rainfall. The black line is the river level. You should see the river spike after rainfall events and then gradually decline.
+
+**What you just did:** You read the API docs on your own, called a second API, handled deeply nested JSON, and joined two data sources by date. Neither dataset alone answers the question — together they tell the story.
+
+---
+
+# Checkpoint 3: Add GenAI Interpretation
+
+## What is a GenAI API?
+
+Same idea as the data APIs — you send a request and get a response. The difference:
+
+1. You need an **API key** (the data APIs were completely public)
+2. You send text in, you get text back
+
+## Get a free Gemini API key
+
+1. Go to [aistudio.google.com](https://aistudio.google.com)
+2. Sign in with your Google account
+3. Click **Get API key** → **Create API key**
+4. Copy the key
+
+## Store the key safely
+
+**Never paste an API key directly into your R script.** If you push that code to GitHub, anyone can see and use your key.
+
+Instead, create a file called `.env` in your project root (same folder as `_quarto.yml`):
+
+```
+GEMINI_API_KEY=AIzaSyB...
+```
+
+Replace `AIzaSyB...` with your actual key.
+
+This file is listed in `.gitignore` — it will never go to GitHub. In your R code, you load it like this:
+
+```{r}
+#| eval: false
+# Read the .env file and make the key available to R
+if (file.exists(".env")) dotenv::load_dot_env()
+
+# Access the key
+Sys.getenv("GEMINI_API_KEY")
+```
+
+`Sys.getenv()` reads an environment variable — a value that exists in your R session but not in your code files.
+
+## Create `R/gemini_helper.R`
+
+This wraps the Gemini API call in a reusable function:
+
+```{r}
+#| eval: false
+# R/gemini_helper.R — Reusable Gemini API function
+
+library(httr2)
+
+get_gemini_interpretation <- function(data_summary,
+                                       system_prompt = NULL) {
+
+  api_key <- Sys.getenv("GEMINI_API_KEY")
+  if (api_key == "" || api_key == "your-key-here") {
+    return("Gemini API key not configured. Add it to .env")
+  }
+
+  if (is.null(system_prompt)) {
+    system_prompt <- paste(
+      "You are a hydrologist writing a brief summary for a",
+      "general audience. Explain the relationship between",
+      "recent rainfall and stream gauge levels in 3-4",
+      "sentences. Be specific about numbers and dates."
+    )
+  }
+
+  prompt <- paste(system_prompt, "\n\nData:\n", data_summary)
+
+  tryCatch({
+    resp <- request("https://generativelanguage.googleapis.com/v1beta") |>
+      req_url_path_append("models/gemini-2.0-flash:generateContent") |>
+      req_url_query(key = api_key) |>
+      req_body_json(list(
+        contents = list(list(
+          parts = list(list(text = prompt))
+        ))
+      )) |>
+      req_perform()
+
+    body <- resp_body_json(resp)
+    body$candidates[[1]]$content$parts[[1]]$text
+
+  }, error = function(e) {
+    paste("Could not generate interpretation:", e$message)
+  })
+}
+```
+
+## Test it
+
+```{r}
+#| eval: false
+if (file.exists(".env")) dotenv::load_dot_env()
+source("R/gemini_helper.R")
+
+result <- get_gemini_interpretation(
+  "Eno River gauge peaked at 3.71 ft on March 16, fell to 2.51 ft by March 23. Precipitation: 8.4mm on March 16, 0mm since."
+)
+cat(result)
+```
+
+## Create `R/04-interpret.R`
+
+```{r}
+#| eval: false
+# R/04-interpret.R — Generate AI interpretation
+
+library(readr)
+
+if (file.exists(".env")) dotenv::load_dot_env()
+source("R/gemini_helper.R")
+
+combined <- read_csv("data/clean/combined.csv", show_col_types = FALSE)
+
+summary_text <- paste0(
+  "Stream gauge: Eno River near Durham, NC\n",
+  "Period: ", min(combined$date), " to ", max(combined$date), "\n",
+  "Gauge height range: ", round(min(combined$gauge_min), 2),
+  " to ", round(max(combined$gauge_max), 2), " ft\n",
+  "Daily data:\n",
+  paste(
+    combined$date, ": gauge max =", round(combined$gauge_max, 2),
+    "ft, precip =", combined$precip_mm, "mm",
+    collapse = "\n"
+  )
+)
+
+interpretation <- get_gemini_interpretation(summary_text)
+
+writeLines(interpretation, "data/clean/interpretation.txt")
+
+cat("Interpretation saved\n")
+```
+
+## Update `report.qmd`
+
+Rewrite `report.qmd` for the water/weather data. At minimum:
+
+- Load `data/clean/combined.csv` and `data/clean/interpretation.txt`
+- A few sentences with inline R code for key numbers
+- The dual-axis plot
+- The AI interpretation
+
+## Update `run-all.R`
+
+```{r}
+#| eval: false
+# run-all.R
+
+source("R/01-weather.R")
+source("R/02-gauge.R")
+source("R/03-join.R")
+source("R/04-interpret.R")
+quarto::quarto_render()
+```
+
+Test it: `Rscript run-all.R`
+
+---
+
+# Checkpoint 4: Deploy to Vercel
+
+## What deployment means
+
+Right now your report lives in `_site/` on your laptop. Deployment puts those files on a server so anyone with a URL can view them.
+
+## Push to GitHub
+
+Create a `river-report` repo at [github.com/new](https://github.com/new) — public, no initialization.
+
+Make sure `.gitignore` includes `.env` but not `_site/`:
+
+```
+.env
+data/
+.quarto/
+.Rproj.user
+.Rhistory
+.RData
+```
+
+Initialize git in your project
+
+```{bash}
+git init
+```
+
+
+```{bash}
+#| eval: false
+git add -A
+git commit -m "River gauge report with weather and AI"
+git remote add origin https://github.com/YOUR-USERNAME/river-report.git
+git branch -M main
+git push -u origin main
+```
+
+## Deploy on Vercel
+
+1. Go to [vercel.com](https://vercel.com) — sign up with your **GitHub account**
+2. Click **Add New → Project**
+3. Select your repo
+4. **Framework Preset:** Other
+5. **Build Command:** leave empty
+6. **Output Directory:** `_site`
+7. Click **Deploy**
+
+Within a minute you will have a live URL. Every `git push` triggers a fresh deploy.
+
+## Updating the site
+
+```{bash}
+#| eval: false
+Rscript run-all.R
+git add -A
+git commit -m "Update report"
+git push
+```
+
+---
+
+# Stretch: Explore More
+
+If you finish early:
+
+- **Different station:** Change the site code in `02-gauge.R`. Durham County has 18 stations — try `02085039` (Eno River at Cole Mill Rd) or `0208675010` (Ellerbe Creek at Club Blvd).
+- **Multiple stations:** Query by state (`stateCd=NC` instead of `sites=...`) and parse multiple entries from the `timeSeries` list.
+- **Better report:** Add a ribbon showing the daily min/max range, or a table of days with rainfall.
+
+# Reflection
+
+1. You called three APIs today. What was the same pattern across all three? What was different?
+2. How was reading the USGS docs different from reading the Open-Meteo docs? What made one easier?
+3. Neither rainfall nor gauge data alone answers the question. What does the join tell you?
+4. If you used AI to help understand the API docs, what made your prompt effective (or not)?
+5. How does this relate to your final project?

@@ -1,0 +1,11 @@
+Work session summary
+
+- Added an Eno River site lookup table (label -> site_no) in R/02-gauge.R.
+- Built an httr2 request to USGS NWIS IV for gauge height (parameterCd 00065) with period P14D, using site 02085070 by default.
+- Wrote the response body to data/raw/gauge.json in R/02-gauge.R.
+
+Files updated:
+- R/02-gauge.R
+
+Notes:
+- Lookup table includes mainstem and tributary sites; can trim or adjust default site if needed.
